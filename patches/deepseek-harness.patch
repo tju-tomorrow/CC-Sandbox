@@ -1,0 +1,72 @@
+diff --git a/packages/shell/bash-sandbox/src/index.ts b/packages/shell/bash-sandbox/src/index.ts
+index 1cf112d3..0c6f04b4 100644
+--- a/packages/shell/bash-sandbox/src/index.ts
++++ b/packages/shell/bash-sandbox/src/index.ts
+@@ -25,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
+ import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local'
+ import type { Config as LocalConfig } from '@deepseek-ai/dsh-bash-local'
+ import { classifyDenial, classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature } from './helpers.ts'
++import { gateThenConfine } from './cc-gate.ts'
+ 
+ /**
+  * Plugin config: the local executor's knobs, verbatim. The sandbox policy —
+@@ -185,7 +186,7 @@ export class SandboxBashExecutor extends LocalBashExecutor {
+    * @returns the provider's exact argv and settlement-classification facts.
+    */
+   private confine(command: string, policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
+-    return this.ctx.sandbox.confine(['bash', '-c', command], policy, signal)
++    return gateThenConfine(command, () => this.ctx.sandbox.confine(['bash', '-c', command], policy, signal))
+   }
+ }
+ 
+diff --git a/packages/shell/bash-sandbox/src/cc-gate.ts b/packages/shell/bash-sandbox/src/cc-gate.ts
+new file mode 100644
+index 00000000..6e4ac603
+--- /dev/null
++++ b/packages/shell/bash-sandbox/src/cc-gate.ts
+@@ -0,0 +1,45 @@
++import { pathToFileURL } from "node:url"
++import { join } from "node:path"
++
++type GateModule = {
++  commandAction: (command: string) => unknown
++  planeFromEnv: () => { beforeExec: (action: unknown) => Promise<{ kind: string; code?: string; credential?: string }> } | null
++  DUMMY_TOKEN: string
++}
++
++async function loadGate(): Promise<GateModule | null> {
++  const root = process.env.CC_SANDBOX_ROOT
++  if (!root || !process.env.CC_STATE) return null
++  const host = await import(pathToFileURL(join(root, "packages/host-dsh/src/index.ts")).href) as Omit<GateModule, "DUMMY_TOKEN">
++  const tokens = await import(pathToFileURL(join(root, "packages/contracts/src/index.ts")).href) as { DUMMY_TOKEN: string }
++  return { ...host, DUMMY_TOKEN: tokens.DUMMY_TOKEN }
++}
++
++export async function beforeConfine(command: string): Promise<{ proceed: boolean; code: string; credential: string }> {
++  const gate = await loadGate()
++  if (!gate) return { proceed: true, code: "off", credential: "none" }
++  const plane = gate.planeFromEnv()
++  if (!plane) return { proceed: true, code: "off", credential: "none" }
++  const decision = await plane.beforeExec(gate.commandAction(command))
++  if (decision.kind !== "allow") return { proceed: false, code: decision.code ?? "ask", credential: "none" }
++  return { proceed: true, code: "allow", credential: decision.credential ?? "none" }
++}
++
++export async function gateThenConfine<T>(command: string, confine: () => Promise<T>): Promise<T> {
++  const module = await loadGate()
++  const gate = await beforeConfine(command)
++  if (!gate.proceed) {
++    const error = new Error(`cc-gate ${gate.code}`) as Error & { code: string }
++    error.code = gate.code
++    throw error
++  }
++  if (gate.credential !== "swap" || !module) return confine()
++  const previous = process.env.GITHUB_TOKEN
++  process.env.GITHUB_TOKEN = module.DUMMY_TOKEN
++  try {
++    return await confine()
++  } finally {
++    if (previous === undefined) delete process.env.GITHUB_TOKEN
++    else process.env.GITHUB_TOKEN = previous
++  }
++}

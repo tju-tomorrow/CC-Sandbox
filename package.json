@@ -1,0 +1,22 @@
+{
+  "name": "cc-sandbox",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "demo": "pnpm --filter @cc-sandbox/demo start",
+    "experiment": "pnpm --filter @cc-sandbox/experiment start",
+    "compare": "tsx apps/compare/src/main.ts",
+    "risk": "pnpm --filter @cc-sandbox/approval start",
+    "sandbox": "pnpm --filter @cc-sandbox/sandbox-demo start",
+    "sandbox:build": "docker build -t cc-task-base:local packages/sandbox-task",
+    "eval": "pnpm --filter @cc-sandbox/eval start",
+    "eval:baseline": "pnpm --filter @cc-sandbox/eval start --update-baseline",
+    "gate": "pnpm --filter @cc-sandbox/gate start",
+    "check": "pnpm -r check"
+  },
+  "devDependencies": {
+    "tsx": "4.20.3",
+    "typescript": "5.8.3"
+  }
+}

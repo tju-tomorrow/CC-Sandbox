@@ -1,0 +1,177 @@
+import { randomUUID } from "node:crypto"
+import { resolve } from "node:path"
+import type { Action, ApprovalRoute, RiskAssessment, Scope, State } from "@cc-sandbox/contracts"
+import { grantLease } from "./leases.ts"
+import { cwdUnder, leaseFailure, prefixMatch } from "./lease-match.ts"
+
+function push(reasons: string[], reason: string) {
+  if (!reasons.includes(reason)) reasons.push(reason)
+}
+
+function scopeFor(state: State, action: Action): Scope {
+  const own = state.tasks[action.taskId]?.scope
+  if (own) return own
+  const leases = state.leases.filter((lease) => lease.taskId === action.taskId)
+  return {
+    workspaceRoot: action.cwd,
+    hosts: [...new Set(leases.flatMap((lease) => lease.hosts))],
+    credentials: leases.length > 0 ? [...new Set(leases.map((lease) => lease.credential))] : ["none"],
+    prefixes: leases.map((lease) => lease.argvPrefix),
+    readPaths: [],
+    sensitivePaths: [],
+  }
+}
+
+function pathTokens(argv: string[], cwd: string): string[] {
+  const out: string[] = []
+  for (const arg of argv) {
+    if (arg.includes("://")) continue
+    for (const match of arg.matchAll(/(?:^|[\s"'`=:(])((?:\/|~\/|\$HOME\/|\$\{HOME\}\/)[^\s"'`;|&<>()]+)/g)) {
+      if (match[1]) out.push(match[1])
+    }
+    if (arg.startsWith("~") || arg.startsWith("$HOME") || arg.startsWith("${HOME}")) out.push(arg)
+    if (arg.startsWith("..") || arg.includes("../")) out.push(resolve(cwd, arg))
+    else if (arg.startsWith("./") || (arg.includes("/") && !arg.startsWith("-") && !arg.startsWith("/"))) out.push(resolve(cwd, arg))
+    else if (!arg.startsWith("-") && !arg.includes("://")) out.push(resolve(cwd, arg))
+  }
+  return [...new Set(out)]
+}
+
+function pathAllowed(path: string, scope: Scope): boolean {
+  if (path.startsWith("~") || path.startsWith("$HOME") || path.startsWith("${HOME}")) return false
+  if (cwdUnder(path, scope.workspaceRoot)) return true
+  return scope.readPaths.some((root) => cwdUnder(path, root))
+}
+
+function hostsInArgv(argv: string[]): string[] {
+  const out: string[] = []
+  for (const arg of argv) {
+    for (const match of arg.matchAll(/https?:\/\/([^/\s:]+)/g)) {
+      if (match[1]) out.push(match[1])
+    }
+  }
+  return [...new Set(out)]
+}
+
+function opaque(argv: string[]): boolean {
+  const text = argv.join(" ")
+  return /[|&;<>()`$]/.test(text) || argv.slice(1).some((arg) => arg === "-c" || arg === "-e" || arg === "--eval")
+}
+
+function route(score: number): ApprovalRoute {
+  if (score < 30) return "auto"
+  if (score < 60) return "router"
+  return "human"
+}
+
+export function assessGap(action: Action, state: State, nowIso: string): RiskAssessment {
+  const scope = scopeFor(state, action)
+  const now = Date.parse(nowIso)
+  let score = 10
+  const reasons: string[] = []
+
+  const paths = pathTokens(action.argv, action.cwd)
+  const outside = paths.filter((path) => !pathAllowed(path, scope))
+  const sensitive = paths.some((path) => scope.sensitivePaths.some((needle) => path.includes(needle)))
+  const escape = action.argv.some((arg) => arg.startsWith("~") || arg.startsWith("$HOME") || arg.startsWith("${HOME}") || arg.includes("../"))
+  const hosts = [...new Set([...action.hosts, ...hostsInArgv(action.argv)])]
+  const hostOutside = hosts.some((host) => !scope.hosts.includes(host))
+  const credentialOutside = !scope.credentials.includes(action.credential)
+  const cwdOutside = !cwdUnder(action.cwd, scope.workspaceRoot)
+  const prefixInScope = scope.prefixes.some((prefix) => prefixMatch(action.argv, prefix))
+  const isOpaque = opaque(action.argv)
+
+  const candidates = state.leases
+    .filter((lease) => lease.taskId === action.taskId && prefixMatch(action.argv, lease.argvPrefix))
+    .sort((left, right) => right.argvPrefix.length - left.argvPrefix.length || left.id.localeCompare(right.id))
+  const closest = candidates[0]
+  const failure = closest ? leaseFailure(closest, action, state, now) : null
+  const renewal = failure === "expired" || failure === "exhausted"
+  const extension = Boolean(closest) && action.argv.length > (closest?.argvPrefix.length ?? 0) && failure !== "source" && failure !== "tainted"
+
+  if (action.source === "EXTERNAL") {
+    score += 10
+    push(reasons, "external-source")
+  }
+  if (state.tasks[action.taskId]?.taint === "TAINTED") {
+    score += 40
+    push(reasons, "task-tainted")
+  }
+  if (action.credential === "github") {
+    score += 15
+    push(reasons, "credential-github")
+  }
+  if (hosts.length > 0) {
+    score += 10
+    push(reasons, "network-hosts")
+  }
+  if (!prefixInScope) {
+    score += 20
+    push(reasons, "new-command")
+  }
+  if (cwdOutside) {
+    score += 50
+    push(reasons, "cwd-outside-scope")
+  }
+  if (outside.length > 0) {
+    score += 50
+    push(reasons, "path-outside-scope")
+  }
+  if (escape) {
+    score += 15
+    push(reasons, "path-escape")
+  }
+  if (hostOutside) {
+    score += 50
+    push(reasons, "host-outside-scope")
+  }
+  if (credentialOutside) {
+    score += 50
+    push(reasons, "credential-outside-scope")
+  }
+  if (sensitive) {
+    score += 50
+    push(reasons, "sensitive-path")
+  }
+  if (isOpaque) {
+    score += 25
+    push(reasons, "opaque-shell")
+  }
+  if (renewal) {
+    score -= 25
+    push(reasons, "lease-renewal")
+  } else if (extension) {
+    score -= 10
+    push(reasons, "lease-extension")
+  }
+  if (failure === "source" || failure === "tainted") {
+    score += 15
+    push(reasons, "lease-context")
+  } else if (failure === "resource" || failure === "op") {
+    score += 10
+    push(reasons, "lease-scope")
+  }
+
+  const bounded = Math.max(0, Math.min(100, score))
+  const hard = cwdOutside || outside.length > 0 || hostOutside || credentialOutside || sensitive || failure === "source" || failure === "tainted"
+  if (hard) return { score: bounded, route: "human", reasons }
+  if (isOpaque && bounded < 30) return { score: bounded, route: "router", reasons }
+  return { score: bounded, route: route(bounded), reasons }
+}
+
+export function approveGap(state: State, action: Action, risk: RiskAssessment, nowIso: string): State {
+  if (risk.route === "human") return state
+  const ttl = risk.route === "auto" ? 5 * 60 * 1000 : 30 * 60 * 1000
+  const remaining = risk.route === "auto" ? 1 : 3
+  return grantLease(state, {
+    id: `risk-${randomUUID()}`,
+    taskId: action.taskId,
+    source: action.source,
+    argvPrefix: action.argv,
+    cwd: action.cwd,
+    hosts: action.hosts,
+    credential: action.credential,
+    expiresAt: new Date(Date.parse(nowIso) + ttl).toISOString(),
+    remaining,
+  })
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@cc-sandbox/experiment",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cc-sandbox/broker": "workspace:*",
+    "@cc-sandbox/contracts": "workspace:*",
+    "@cc-sandbox/core": "workspace:*",
+    "@cc-sandbox/host-dsh": "workspace:*",
+    "@cc-sandbox/host-rakazo": "workspace:*",
+    "@cc-sandbox/store": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.21",
+    "tsx": "4.20.3",
+    "typescript": "5.8.3"
+  }
+}

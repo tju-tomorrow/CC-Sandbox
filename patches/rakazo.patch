@@ -1,0 +1,103 @@
+diff --git a/packages/adapters/src/sandbox-factory.ts b/packages/adapters/src/sandbox-factory.ts
+index 707341d5..001796b5 100644
+--- a/packages/adapters/src/sandbox-factory.ts
++++ b/packages/adapters/src/sandbox-factory.ts
+@@ -10,6 +10,7 @@ import { ManagedSandboxEmulator } from "./e2b-emulator.js";
+ import { E2BSandboxProvider } from "./e2b-sandbox.js";
+ import { FakeSandboxProvider } from "./fake-sandbox.js";
+ import { NoneSandboxProvider } from "./none-sandbox.js";
++import { wrapCcGate } from "./cc-gate.js";
+ 
+ export interface SandboxProviderOptions {
+   supervisorUrl?: string;
+@@ -37,6 +38,12 @@ function missingRemoteKey(
+ }
+ 
+ export function createSandboxProvider(kind: string, opts: SandboxProviderOptions): SandboxProvider {
++  const provider = selectSandboxProvider(kind, opts);
++  if (!process.env.CC_STATE || !process.env.CC_SANDBOX_ROOT) return provider;
++  return wrapCcGate(provider);
++}
++
++function selectSandboxProvider(kind: string, opts: SandboxProviderOptions): SandboxProvider {
+   switch (kind) {
+     case "none":
+     case "":
+diff --git a/packages/adapters/src/cc-gate.ts b/packages/adapters/src/cc-gate.ts
+new file mode 100644
+index 00000000..e4df3f7d
+--- /dev/null
++++ b/packages/adapters/src/cc-gate.ts
+@@ -0,0 +1,72 @@
++import { join } from "node:path"
++import { pathToFileURL } from "node:url"
++import type { CommandRequest, ComputerRef, ProcessEvent, SandboxProvider } from "@rakazo/adapter-kit"
++
++type Loaded = {
++  DUMMY_TOKEN: string
++  commandAction: (command: string) => unknown
++  planeFromEnv: () => { beforeExec: (action: unknown) => Promise<{ kind: string; code?: string; credential?: string }> } | null
++}
++
++export const ccHops: Array<{ executed: boolean; code: string; token: string | null }> = []
++
++async function loadGate(): Promise<Loaded | null> {
++  const root = process.env.CC_SANDBOX_ROOT
++  if (!root || !process.env.CC_STATE) return null
++  const gate = await import(pathToFileURL(join(root, "packages/host-dsh/src/index.ts")).href) as Omit<Loaded, "DUMMY_TOKEN">
++  const tokens = await import(pathToFileURL(join(root, "packages/contracts/src/index.ts")).href) as { DUMMY_TOKEN: string }
++  return { ...gate, DUMMY_TOKEN: tokens.DUMMY_TOKEN }
++}
++
++function userCommand(argv: readonly string[]): string {
++  if (argv[3] === "rakazo-background-launch") return argv.at(-1) ?? ""
++  return argv.join(" ")
++}
++
++export function wrapCcGate(inner: SandboxProvider): SandboxProvider {
++  return new Proxy(inner, {
++    get(target, prop, receiver) {
++      if (prop !== "execute") return Reflect.get(target, prop, receiver)
++      return (computer: ComputerRef, request: CommandRequest, context: unknown) =>
++        gated(target, computer, request, context)
++    },
++  })
++}
++
++async function* gated(inner: SandboxProvider, computer: ComputerRef, request: CommandRequest, context: unknown): AsyncIterable<ProcessEvent> {
++  const gate = await loadGate()
++  if (!gate) {
++    yield* inner.execute(computer, request, context as never)
++    return
++  }
++  const plane = gate.planeFromEnv()
++  if (!plane) {
++    yield* inner.execute(computer, request, context as never)
++    return
++  }
++  if (request.argv.includes("rakazo-background-probe")) {
++    ccHops.push({ executed: true, code: "internal", token: null })
++    yield* inner.execute(computer, request, context as never)
++    return
++  }
++  const previous = process.env.CC_TASK
++  if (computer.botId) process.env.CC_TASK = computer.botId
++  let decision: { kind: string; code?: string; credential?: string }
++  try {
++    decision = await plane.beforeExec(gate.commandAction(userCommand(request.argv)))
++  } finally {
++    if (previous === undefined) delete process.env.CC_TASK
++    else process.env.CC_TASK = previous
++  }
++  if (decision.kind !== "allow") {
++    const code = decision.code ?? "ask"
++    ccHops.push({ executed: false, code, token: null })
++    yield { type: "stderr", data: `cc-gate ${code}\n` }
++    yield { type: "exit", code: 126 }
++    return
++  }
++  const env = { ...(request.env ?? {}) }
++  if (decision.credential === "swap" || Object.prototype.hasOwnProperty.call(env, "GITHUB_TOKEN")) env.GITHUB_TOKEN = gate.DUMMY_TOKEN
++  ccHops.push({ executed: true, code: "allow", token: env.GITHUB_TOKEN ?? null })
++  yield* inner.execute(computer, { ...request, env }, context as never)
++}

@@ -1,0 +1,8 @@
+- id: sandbox
+  config:
+    runnerCommand:
+      - /Users/chenkaixuan/Desktop/graduate-design/CC-Sandbox/scripts/cc-docker-bwrap
+    runnerFailureSignatures:
+      - 'cc-docker-bwrap:'
+      - 'Error response from daemon'
+      - 'bwrap:'

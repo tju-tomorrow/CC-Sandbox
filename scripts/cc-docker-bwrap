@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+: "${CC_TASK_CONTAINER:?cc-docker-bwrap: CC_TASK_CONTAINER is not set}"
+exec docker exec -i -w "$(pwd)" "$CC_TASK_CONTAINER" bwrap "$@"

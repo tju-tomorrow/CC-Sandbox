@@ -1,0 +1,13 @@
+node_modules
+dist
+*.sock
+.demo-state.json
+.DS_Store
+.playwright-mcp
+
+# Local-only material: thesis drafts, frozen decisions, exploration notes,
+# screenshots and previews. Only code state is tracked.
+docs/
+CLAUDE.md
+*.pdf
+*.docx

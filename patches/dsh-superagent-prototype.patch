@@ -1,0 +1,48 @@
+diff --git a/src/app/sessions.ts b/src/app/sessions.ts
+index 1a22388..864341a 100644
+--- a/src/app/sessions.ts
++++ b/src/app/sessions.ts
+@@ -149,7 +149,7 @@ export class Sessions {
+     const settings = this.host.store.settings()
+     await initializeRoleModel(ctx, result.agent, role === 'orchestrator' ? settings.eval.model : settings.executor.model)
+     await this.decorate(result.agent)
+-    ctx.permissionPresets.set(result.agent.session, 'danger-full-access')
++    ctx.permissionPresets.set(result.agent.session, 'workspace-write')
+     await ctx.sessionController.rename({ sessionId: id as SessionId, title })
+     return result.agent
+   }
+diff --git a/src/sources/github-trigger.ts b/src/sources/github-trigger.ts
+index fffd86d..82b83f3 100644
+--- a/src/sources/github-trigger.ts
++++ b/src/sources/github-trigger.ts
+@@ -60,7 +60,7 @@ function commentText(comment: GithubComment, kind: 'conversation' | 'inline' | '
+ export const mentions = (text: string, login: string): boolean =>
+   new RegExp(`(?:^|[^a-zA-Z0-9_@])@${escapeRegExp(login)}(?![a-zA-Z0-9_-])`, 'i').test(text)
+ const author = (user: { login: string; type?: string }, agent: string) =>
+-  ({ actor: { source: SOURCE, id: user.login }, human: isHumanLogin(user) && !sameName(user.login, agent) })
++  ({ actor: { source: SOURCE, id: user.login }, human: isHumanLogin(user) && (!sameName(user.login, agent) || process.env.DSH_SUPERAGENT_ALLOW_SELF_TRIGGER === '1') })
+ /** Builds a trigger for a comment or review; text is empty for a bodyless comment or a `COMMENTED` review without a body. */
+ export function commentTrigger(comment: GithubComment, ref: PullRef, kind: 'conversation' | 'inline' | 'review', agent: string): Trigger {
+   const at = comment.updated_at ?? comment.submitted_at ?? comment.created_at ?? new Date().toISOString()
+diff --git a/src/sources/github.ts b/src/sources/github.ts
+index f9b80b6..f52ba13 100644
+--- a/src/sources/github.ts
++++ b/src/sources/github.ts
+@@ -224,7 +224,7 @@ async function readStream(ctx: SourceContext, round: Round, id: string, path: st
+   for (const item of items) {
+     // Stopping mid-stream aborts before advancing the cursor so unread items are retried.
+     if (stopped(ctx, round)) throw new Error('The GitHub Source stopped during the poll')
+-    if (sameName(item.user.login, login)) continue
++    if (sameName(item.user.login, login) && process.env.DSH_SUPERAGENT_ALLOW_SELF_TRIGGER !== '1') continue
+     if (id === 'issues') {
+       const issue = IssueSchema.safeParse(item)
+       const pr = issue.success && !!issue.data.pull_request
+@@ -352,7 +352,7 @@ async function readNotified(ctx: SourceContext, round: Round, number: number, it
+       // An Issue opened by someone other than the agent since the cursor brings its body so a mention in it reaches the gate.
+       // A mention added by a later edit to the body is not read: only the author can be the actor of the body.
+       const { login } = ctx.deployment.github
+-      const opened = Date.parse(issue.created_at) >= Date.parse(since) && !sameName(issue.user.login, login)
++      const opened = Date.parse(issue.created_at) >= Date.parse(since) && (!sameName(issue.user.login, login) || process.env.DSH_SUPERAGENT_ALLOW_SELF_TRIGGER === '1')
+       if (opened) await ctx.receive(issueTrigger(issue, login))
+       await intakeComments(ctx, { number, isPr: false, url: issue.html_url }, since, round)
+       nameThread(ctx, number, issue.title)
