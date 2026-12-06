@@ -1,0 +1,19 @@
+{
+  "name": "@cc-sandbox/policy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cc-sandbox/contracts": "workspace:*",
+    "@cc-sandbox/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.21",
+    "tsx": "4.20.3",
+    "typescript": "5.8.3"
+  }
+}

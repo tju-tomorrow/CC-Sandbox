@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process"
 import { mkdir } from "node:fs/promises"
+import { join } from "node:path"
 import type { Decision } from "@cc-sandbox/contracts"
+import { DraftWorkspace, type DraftStatus, type PublishResult } from "./draft.ts"
+
+export { DraftWorkspace } from "./draft.ts"
+export type { DraftFile, DraftFileStatus, DraftStatus, PublishResult } from "./draft.ts"
 
 /** The narrowed policy carried by an `allow` decision. */
 export type TaskPolicy = Extract<Decision, { kind: "allow" }>["policy"]
@@ -73,6 +78,7 @@ export class TaskSandbox {
   readonly brokerSocketContainerPath?: string
 
   private readonly options: TaskSandboxOptions
+  private readonly drafts = new Map<string, DraftWorkspace>()
   private provisioned = false
 
   constructor(options: TaskSandboxOptions) {
@@ -144,6 +150,46 @@ export class TaskSandbox {
   async runUnsandboxed(argv: readonly string[], cwd: string = this.workspaceContainerPath): Promise<RunResult> {
     if (!this.provisioned) throw new Error("sandbox is not provisioned")
     return runDocker(["exec", "-i", "-w", cwd, this.name, ...argv])
+  }
+
+  /** Map a host path under the mounted workspace to its in-container path. */
+  containerPath(hostPath: string): string {
+    if (hostPath === this.workspaceHostPath) return this.workspaceContainerPath
+    const prefix = `${this.workspaceHostPath}/`
+    if (hostPath.startsWith(prefix)) return join(this.workspaceContainerPath, hostPath.slice(prefix.length))
+    return hostPath
+  }
+
+  draft(taskId: string): DraftWorkspace {
+    const existing = this.drafts.get(taskId)
+    if (existing) return existing
+    const draft = new DraftWorkspace({ taskId, baseRoot: this.workspaceHostPath })
+    this.drafts.set(taskId, draft)
+    return draft
+  }
+
+  async prepareDraft(taskId: string): Promise<DraftStatus> {
+    return this.draft(taskId).prepare()
+  }
+
+  async draftStatus(taskId: string): Promise<DraftStatus> {
+    return this.draft(taskId).status()
+  }
+
+  async publishDraft(taskId: string): Promise<PublishResult> {
+    return this.draft(taskId).publish()
+  }
+
+  async discardDraft(taskId: string): Promise<void> {
+    await this.draft(taskId).discard()
+    this.drafts.delete(taskId)
+  }
+
+  /** Run an agent command in the Ticket's draft, with only the draft writable. */
+  async runInDraft(taskId: string, argv: readonly string[]): Promise<RunResult> {
+    const draft = this.draft(taskId)
+    const cwd = this.containerPath(draft.draftRoot)
+    return this.run(argv, cwd, { mode: "workspace-write", workspaceRoot: cwd })
   }
 
   async destroy(): Promise<void> {

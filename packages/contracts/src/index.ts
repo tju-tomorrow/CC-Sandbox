@@ -15,6 +15,7 @@ export const denyCodeSchema = z.enum([
   "expired",
   "exhausted",
   "tainted",
+  "fingerprint",
   "broker-unavailable",
 ])
 
@@ -38,6 +39,7 @@ export const leaseSchema = z.object({
   generation: z.number().int().positive(),
   expiresAt: z.string().min(1),
   remaining: z.number().int().nonnegative(),
+  fingerprint: z.string().min(1).optional(),
 }).strict()
 
 export const actionSchema = z.object({
@@ -48,6 +50,7 @@ export const actionSchema = z.object({
   hosts: z.array(z.string().min(1)),
   credential: credentialKindSchema,
   causedByUntrusted: z.boolean(),
+  fingerprint: z.string().min(1).optional(),
 }).strict()
 
 export const scopeSchema = z.object({
@@ -55,6 +58,8 @@ export const scopeSchema = z.object({
   hosts: z.array(z.string().min(1)),
   credentials: z.array(credentialKindSchema),
   prefixes: z.array(z.array(z.string().min(1)).min(1)),
+  /** Read-only, no-network prefixes the host explicitly marks routine. */
+  routinePrefixes: z.array(z.array(z.string().min(1)).min(1)).optional(),
   readPaths: z.array(z.string().min(1)),
   sensitivePaths: z.array(z.string().min(1)),
 }).strict()

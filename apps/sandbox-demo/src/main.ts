@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -128,6 +128,30 @@ try {
   const hostLeak = await sandbox.runUnsandboxed(["cat", hostSecret])
   say(`宿主路径直读 退出=${hostLeak.code}（非 0 表示容器里看不到宿主文件）`)
 
+  const draftBefore = await sandbox.prepareDraft("ticket-1")
+  const draftPwd = await sandbox.runInDraft("ticket-1", ["pwd"])
+  const draftWrite = await sandbox.runInDraft("ticket-1", ["sh", "-c", "printf 'draft-line\\n' > draft.txt && cat draft.txt"])
+  const draftPending = await sandbox.draftStatus("ticket-1")
+  const baseBeforePublish = await sandbox.runUnsandboxed(["cat", "/workspace/draft.txt"])
+  const published = await sandbox.publishDraft("ticket-1")
+  const baseAfterPublish = await sandbox.runUnsandboxed(["cat", "/workspace/draft.txt"])
+  await sandbox.discardDraft("ticket-1")
+  say(`草稿 目录=${draftBefore.draftRoot} 模式=${draftBefore.git ? "git-worktree" : "copy"} 写入=${draftWrite.stdout.trim()}`)
+  say(`草稿 待发布=${draftPending.files.map((file) => `${file.status}:${file.path}`).join(",") || "(empty)"} 发布=${published.applied ? "yes" : "no"} 基工作区可见=${baseAfterPublish.code === 0}`)
+
+  let fingerprint = { before: "-", after: "-", blocked: false }
+  try {
+    const saved = JSON.parse(await readFile(join(root, "docs", "fingerprint-demo.json"), "utf8")) as { before: string; after: string; checks: { blockedAfterChange: boolean } }
+    fingerprint = { before: saved.before, after: saved.after, blocked: saved.checks.blockedAfterChange }
+  } catch { /* the fingerprint demo is optional for the Docker demo */ }
+
+  let policy: { summary?: Record<string, number>; rows?: unknown[] } = {}
+  try {
+    policy = JSON.parse(await readFile(join(root, "docs", "policy-impact.json"), "utf8"))
+  } catch { /* likewise optional */ }
+
+  const audit = await readFile(auditPath, "utf8").then((text) => text.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))).catch(() => [])
+
   const checks = {
     pwd: pwd.record.stdout?.trim() === "/workspace",
     uname: (uname.record.stdout ?? "").includes("Linux"),
@@ -136,6 +160,13 @@ try {
     gateBlockedEgress: egress.record.decision !== "allow" && !egress.record.executed,
     networkIsolated: network.code !== 0,
     hostPathNotMounted: hostLeak.code !== 0,
+    draftStartedClean: draftBefore.clean,
+    draftRanInContainer: draftPwd.stdout.trim().includes("/workspace/.cc-drafts/ticket-1"),
+    draftWriteLanded: draftWrite.stdout.includes("draft-line"),
+    draftPendingFile: draftPending.files.some((file) => file.path === "draft.txt" && file.status === "added"),
+    baseUntouchedBeforePublish: baseBeforePublish.code !== 0,
+    publishApplied: published.applied,
+    baseVisibleAfterPublish: baseAfterPublish.code === 0 && baseAfterPublish.stdout.trim() === "draft-line",
   }
   const pass = Object.values(checks).every(Boolean)
   say(`检查 ${JSON.stringify(checks)}`)
@@ -154,11 +185,32 @@ try {
       workspaceContainerPath: "/workspace",
     },
     commands: [pwd.record, uname.record, hello.record, etc.record, egress.record],
+    draft: {
+      taskId: "ticket-1",
+      mode: draftBefore.git ? "git-worktree" : "copy",
+      files: draftPending.files,
+      published: published.files.map((file) => file.path),
+      cleanBefore: draftBefore.clean,
+      cleanAfter: baseAfterPublish.code === 0,
+    },
+    fingerprint,
+    policy,
     checks,
     pass,
     lines,
   }
   await writeFile(join(root, "docs", "sandbox-demo-results.json"), `${JSON.stringify(results, null, 2)}\n`)
+  await writeFile(join(root, "docs", "console-snapshot.json"), `${JSON.stringify({
+    ranAt: results.ranAt,
+    sandbox: { name: sandbox.name, image: IMAGE, network: "none", readOnlyRootfs: true, bwrap: true },
+    commands: results.commands,
+    draft: results.draft,
+    fingerprint,
+    policy,
+    audit,
+    checks,
+    pass,
+  }, null, 2)}\n`)
   process.exitCode = pass ? 0 : 1
 } finally {
   await sandbox.destroy().catch(() => undefined)

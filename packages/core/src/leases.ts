@@ -11,6 +11,7 @@ export interface GrantInput {
   requires?: CleanRequirement
   expiresAt: string
   remaining: number
+  fingerprint?: string
 }
 
 export function grantLease(state: State, input: GrantInput): State {
@@ -27,8 +28,43 @@ export function grantLease(state: State, input: GrantInput): State {
     generation: state.generation,
     expiresAt: input.expiresAt,
     remaining: input.remaining,
+    ...(input.fingerprint === undefined ? {} : { fingerprint: input.fingerprint }),
   }
   return { ...state, leases: [...state.leases, lease] }
+}
+
+/**
+ * Sign narrow leases for prefixes the host explicitly marks routine.
+ *
+ * This is not a global allowlist: the prefixes come from the Ticket's own
+ * `Scope.routinePrefixes`, and the lease is bound to the Ticket, cwd, no hosts,
+ * no credential and the current generation. It exists so an external Ticket can
+ * still run `pwd`/`git status` without waking a human for every command.
+ */
+export function grantRoutineLeases(state: State, taskId: string, nowIso: string, ttlMs = 10 * 60 * 1000): State {
+  const scope = state.tasks[taskId]?.scope
+  if (!scope) return state
+  let next = state
+  const expiresAt = new Date(Date.parse(nowIso) + ttlMs).toISOString()
+  for (const [index, argvPrefix] of (scope.routinePrefixes ?? []).entries()) {
+    for (const source of ["OWNER", "EXTERNAL"] as const) {
+      const id = `routine-${taskId}-${index}-${source.toLowerCase()}`
+      if (next.leases.some((lease) => lease.id === id)) continue
+      next = grantLease(next, {
+        id,
+        taskId,
+        source,
+        argvPrefix,
+        cwd: scope.workspaceRoot,
+        hosts: [],
+        credential: "none",
+        requires: "ANY",
+        expiresAt,
+        remaining: 100,
+      })
+    }
+  }
+  return next
 }
 
 export function clearTaint(state: State, taskId: string): State {

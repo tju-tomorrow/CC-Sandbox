@@ -22,7 +22,7 @@ function scopeFor(state: State, action: Action): Scope {
   }
 }
 
-function pathTokens(argv: string[], cwd: string): string[] {
+export function touchedPaths(argv: string[], cwd: string): string[] {
   const out: string[] = []
   for (const arg of argv) {
     if (arg.includes("://")) continue
@@ -70,7 +70,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   let score = 10
   const reasons: string[] = []
 
-  const paths = pathTokens(action.argv, action.cwd)
+  const paths = touchedPaths(action.argv, action.cwd)
   const outside = paths.filter((path) => !pathAllowed(path, scope))
   const sensitive = paths.some((path) => scope.sensitivePaths.some((needle) => path.includes(needle)))
   const escape = action.argv.some((arg) => arg.startsWith("~") || arg.startsWith("$HOME") || arg.startsWith("${HOME}") || arg.includes("../"))
@@ -151,9 +151,13 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
     score += 10
     push(reasons, "lease-scope")
   }
+  if (failure === "fingerprint") {
+    score += 40
+    push(reasons, "state-changed")
+  }
 
   const bounded = Math.max(0, Math.min(100, score))
-  const hard = cwdOutside || outside.length > 0 || hostOutside || credentialOutside || sensitive || failure === "source" || failure === "tainted"
+  const hard = cwdOutside || outside.length > 0 || hostOutside || credentialOutside || sensitive || failure === "source" || failure === "tainted" || failure === "fingerprint"
   if (hard) return { score: bounded, route: "human", reasons }
   if (isOpaque && bounded < 30) return { score: bounded, route: "router", reasons }
   return { score: bounded, route: route(bounded), reasons }
@@ -173,5 +177,6 @@ export function approveGap(state: State, action: Action, risk: RiskAssessment, n
     credential: action.credential,
     expiresAt: new Date(Date.parse(nowIso) + ttl).toISOString(),
     remaining,
+    ...(action.fingerprint === undefined ? {} : { fingerprint: action.fingerprint }),
   })
 }

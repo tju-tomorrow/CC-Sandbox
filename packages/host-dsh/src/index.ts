@@ -1,6 +1,6 @@
-import { approveGap, commit } from "@cc-sandbox/core"
+import { approveGap, commit, computeFingerprint, grantRoutineLeases } from "@cc-sandbox/core"
 import { appendAudit, loadState, saveState } from "@cc-sandbox/store"
-import type { Action, Decision, Source, CredentialKind, RiskAssessment } from "@cc-sandbox/contracts"
+import type { Action, Decision, Source, CredentialKind, RiskAssessment, State } from "@cc-sandbox/contracts"
 
 export interface ControlPlaneOptions {
   statePath: string
@@ -8,23 +8,29 @@ export interface ControlPlaneOptions {
   approval?: "off" | "auto"
   now?: () => string
   brokerUp?: () => Promise<boolean>
+  /** Optional state fingerprint; return undefined to leave the action unbound. */
+  fingerprint?: (action: Action, state: State) => Promise<string | undefined>
 }
 
 export class ControlPlane {
   constructor(private readonly options: ControlPlaneOptions) {}
 
   async beforeExec(action: Action): Promise<Decision> {
-    const state = await loadState(this.options.statePath)
+    const loaded = await loadState(this.options.statePath)
     const now = (this.options.now ?? (() => new Date().toISOString()))()
-    const brokerUp = action.credential === "github"
+    const state = grantRoutineLeases(loaded, action.taskId, now)
+    const subject: Action = action.fingerprint === undefined && this.options.fingerprint
+      ? { ...action, fingerprint: await this.options.fingerprint(action, state) }
+      : action
+    const brokerUp = subject.credential === "github"
       ? await (this.options.brokerUp?.() ?? Promise.resolve(false))
       : true
-    let { decision, nextState } = commit(state, action, now, { brokerUp })
+    let { decision, nextState } = commit(state, subject, now, { brokerUp })
     let risk: RiskAssessment | undefined
     if (decision.kind === "ask") risk = decision.risk
     if (decision.kind === "ask" && this.options.approval === "auto" && decision.risk.route !== "human") {
-      const approved = approveGap(nextState, action, decision.risk, now)
-      const retry = commit(approved, action, now, { brokerUp })
+      const approved = approveGap(nextState, subject, decision.risk, now)
+      const retry = commit(approved, subject, now, { brokerUp })
       decision = retry.decision
       nextState = retry.nextState
     }
@@ -32,10 +38,10 @@ export class ControlPlane {
     if (this.options.auditPath) {
       await appendAudit(this.options.auditPath, {
         at: now,
-        action,
+        action: subject,
         decision,
         risk,
-        taint: nextState.tasks[action.taskId]?.taint ?? "CLEAN",
+        taint: nextState.tasks[subject.taskId]?.taint ?? "CLEAN",
       })
     }
     return decision
@@ -72,6 +78,16 @@ export function planeFromEnv(): ControlPlane | null {
     approval: process.env.CC_APPROVAL === "auto" ? "auto" : "off",
     now: () => process.env.CC_NOW && process.env.CC_NOW.length > 0 ? process.env.CC_NOW : new Date().toISOString(),
     brokerUp: async () => process.env.CC_BROKER_UP === "1",
+    fingerprint: process.env.CC_FINGERPRINT === "1"
+      ? async (action, state) => (await computeFingerprint({
+          root: action.cwd,
+          argv: action.argv,
+          taint: state.tasks[action.taskId]?.taint ?? "CLEAN",
+          generation: state.generation,
+          policyVersion: process.env.CC_POLICY_VERSION,
+          imageDigest: process.env.CC_IMAGE_DIGEST,
+        })).fingerprint
+      : undefined,
   })
 }
 

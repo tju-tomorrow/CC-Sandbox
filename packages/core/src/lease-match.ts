@@ -26,6 +26,7 @@ export function leaseFailure(lease: Lease, action: Action, state: State, now: nu
   if (!hostsSubset(action.hosts, lease.hosts)) return "resource"
   if (lease.credential !== action.credential) return "op"
   if (lease.generation !== state.generation) return "generation"
+  if (lease.fingerprint !== undefined && lease.fingerprint !== action.fingerprint) return "fingerprint"
   if (!(Date.parse(lease.expiresAt) > now)) return "expired"
   if (lease.remaining <= 0) return "exhausted"
   if (taskTaint(state, action.taskId) === "TAINTED" && lease.requires === "CLEAN") return "tainted"
