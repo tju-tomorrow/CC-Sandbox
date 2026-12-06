@@ -35,20 +35,21 @@ async function git(root: string, args: string[]): Promise<string | null> {
   }
 }
 
-async function hashFile(hash: ReturnType<typeof createHash>, path: string): Promise<void> {
+async function hashFile(hash: ReturnType<typeof createHash>, root: string, path: string): Promise<void> {
+  const label = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
   try {
     const info = await stat(path)
     if (!info.isFile()) return
     if (info.size > MAX_FILE_BYTES) {
-      hash.update(`${path}:size=${info.size}:mtime=${info.mtimeMs}\n`)
+      hash.update(`${label}:size=${info.size}:mtime=${info.mtimeMs}\n`)
       return
     }
-    hash.update(`${path}:`)
+    hash.update(`${label}:`)
     hash.update(await readFile(path))
     hash.update("\n")
   } catch {
     // Missing paths are part of the state: record that they were absent.
-    hash.update(`${path}:missing\n`)
+    hash.update(`${label}:missing\n`)
   }
 }
 
@@ -63,7 +64,6 @@ async function hashFile(hash: ReturnType<typeof createHash>, path: string): Prom
 export async function computeFingerprint(input: FingerprintInput): Promise<FingerprintResult> {
   const paths = [...new Set(input.argv && input.argv.length > 0 ? touchedPaths([...input.argv], input.root) : [])]
   const hash = createHash("sha256")
-  hash.update(`root:${input.root}\n`)
   hash.update(`taint:${input.taint}\n`)
   hash.update(`generation:${input.generation}\n`)
   hash.update(`policy:${input.policyVersion ?? "v1"}\n`)
@@ -74,13 +74,13 @@ export async function computeFingerprint(input: FingerprintInput): Promise<Finge
     hash.update(`head:${head.trim()}\n`)
     const status = await git(input.root, ["status", "--porcelain", "--", ...paths])
     hash.update(`status:${status ?? ""}\n`)
-    for (const path of paths) await hashFile(hash, path)
+    for (const path of paths) await hashFile(hash, input.root, path)
     return { fingerprint: hash.digest("hex").slice(0, 16), paths, git: true }
   }
 
   const listing = await readdir(input.root).catch(() => [])
   hash.update(`listing:${listing.sort().join(",")}\n`)
-  for (const path of paths) await hashFile(hash, path)
+  for (const path of paths) await hashFile(hash, input.root, path)
   return { fingerprint: hash.digest("hex").slice(0, 16), paths, git: false }
 }
 

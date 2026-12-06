@@ -16,7 +16,13 @@ const lines: string[] = []
 const say = (line: string) => { lines.push(line); console.log(line) }
 
 async function git(args: string[]): Promise<void> {
-  await exec("git", ["-C", workspace, ...args])
+  await exec("git", ["-C", workspace, ...args], {
+    env: {
+      ...process.env,
+      GIT_AUTHOR_DATE: "2026-12-06T00:00:00.000Z",
+      GIT_COMMITTER_DATE: "2026-12-06T00:00:00.000Z",
+    },
+  })
 }
 
 try {
