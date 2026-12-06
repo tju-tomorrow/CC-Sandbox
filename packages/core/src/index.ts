@@ -1,6 +1,6 @@
 export { commit, decide } from "./decide.ts"
 export type { CommitOptions } from "./decide.ts"
-export { clearTaint, grantLease, grantRoutineLeases, rotate } from "./leases.ts"
+export { clearTaint, grantLease, grantRoutineLeases, revokeLease, revokeTaskLeases, rotate } from "./leases.ts"
 export type { GrantInput } from "./leases.ts"
 export { approveGap, assessGap, touchedPaths } from "./risk.ts"
 export { leaseFailure } from "./lease-match.ts"

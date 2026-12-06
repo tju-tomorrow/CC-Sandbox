@@ -71,6 +71,16 @@ export function clearTaint(state: State, taskId: string): State {
   return { ...state, tasks: { ...state.tasks, [taskId]: { ...state.tasks[taskId], taint: "CLEAN" } } }
 }
 
+/** Remove one lease immediately; the next action must be re-approved. */
+export function revokeLease(state: State, leaseId: string): State {
+  return { ...state, leases: state.leases.filter((lease) => lease.id !== leaseId) }
+}
+
+/** Remove every lease for a task, e.g. when its Ticket is cancelled. */
+export function revokeTaskLeases(state: State, taskId: string): State {
+  return { ...state, leases: state.leases.filter((lease) => lease.taskId !== taskId) }
+}
+
 export function rotate(state: State): State {
   return { ...state, generation: state.generation + 1 }
 }

@@ -7,6 +7,7 @@ RUN apt-get update \
     curl \
     ca-certificates \
     procps \
+    iptables \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace

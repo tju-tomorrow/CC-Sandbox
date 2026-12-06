@@ -46,10 +46,12 @@ export_repo() {
   echo "wrote $file ($(wc -l < "$file" | tr -d ' ') lines)"
 }
 
-# dsh: gate in front of the sandbox provider.
+# dsh: gate in front of the sandbox provider and the file tools.
 export_repo deepseek-harness \
   packages/shell/bash-sandbox/src/index.ts \
-  --new packages/shell/bash-sandbox/src/cc-gate.ts
+  --new packages/shell/bash-sandbox/src/cc-gate.ts \
+  packages/fs/fs-sandbox/src/index.ts \
+  --new packages/fs/fs-sandbox/src/cc-fs-gate.ts
 
 # superagent: worker runs with workspace-write; test-only self trigger.
 export_repo dsh-superagent-prototype \

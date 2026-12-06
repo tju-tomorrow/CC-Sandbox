@@ -128,6 +128,12 @@ try {
   const hostLeak = await sandbox.runUnsandboxed(["cat", hostSecret])
   say(`宿主路径直读 退出=${hostLeak.code}（非 0 表示容器里看不到宿主文件）`)
 
+  await sandbox.pause()
+  const paused = await sandbox.state()
+  await sandbox.resume()
+  const resumed = await sandbox.run(["pwd"], "/workspace", { mode: "workspace-write", workspaceRoot: "/workspace" })
+  say(`空闲暂停 状态=${paused} 唤醒后 pwd=${JSON.stringify(resumed.stdout.trim())}`)
+
   const draftBefore = await sandbox.prepareDraft("ticket-1")
   const draftPwd = await sandbox.runInDraft("ticket-1", ["pwd"])
   const draftWrite = await sandbox.runInDraft("ticket-1", ["sh", "-c", "printf 'draft-line\\n' > draft.txt && cat draft.txt"])
@@ -160,6 +166,8 @@ try {
     gateBlockedEgress: egress.record.decision !== "allow" && !egress.record.executed,
     networkIsolated: network.code !== 0,
     hostPathNotMounted: hostLeak.code !== 0,
+    pausedHeld: paused === "paused",
+    resumedWorks: resumed.code === 0 && resumed.stdout.trim() === "/workspace",
     draftStartedClean: draftBefore.clean,
     draftRanInContainer: draftPwd.stdout.trim().includes("/workspace/.cc-drafts/ticket-1"),
     draftWriteLanded: draftWrite.stdout.includes("draft-line"),
@@ -193,6 +201,7 @@ try {
       cleanBefore: draftBefore.clean,
       cleanAfter: baseAfterPublish.code === 0,
     },
+    idle: { paused, resumed: resumed.code === 0 },
     fingerprint,
     policy,
     checks,
@@ -205,6 +214,7 @@ try {
     sandbox: { name: sandbox.name, image: IMAGE, network: "none", readOnlyRootfs: true, bwrap: true },
     commands: results.commands,
     draft: results.draft,
+    idle: results.idle,
     fingerprint,
     policy,
     audit,

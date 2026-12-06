@@ -14,6 +14,21 @@ export type BrokerResponse =
   | { ok: true; authorization: string }
   | { ok: false; code: string }
 
+const SECRET_PATTERNS = [
+  /\bghp_[A-Za-z0-9]{8,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{8,}\b/g,
+  /\bsk-[A-Za-z0-9_-]{8,}\b/g,
+]
+
+/** Remove credential-shaped substrings from worker-visible output. */
+export function redact(text: string): string {
+  let out = text
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (match) => `${match.slice(0, 4)}…[redacted]`)
+  }
+  return out
+}
+
 async function readLease(statePath: string, request: BrokerRequest): Promise<Lease | undefined> {
   const text = await readFile(statePath, "utf8")
   const state = parseState(JSON.parse(text))

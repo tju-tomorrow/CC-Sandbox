@@ -34,6 +34,22 @@ importers:
         specifier: 5.8.3
         version: 5.8.3
 
+  apps/bots:
+    dependencies:
+      '@cc-sandbox/sandbox-task':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-task
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      tsx:
+        specifier: 4.20.3
+        version: 4.20.3
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+
   apps/console:
     devDependencies:
       '@types/node':
@@ -79,6 +95,25 @@ importers:
 
   apps/draft:
     dependencies:
+      '@cc-sandbox/sandbox-task':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-task
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      tsx:
+        specifier: 4.20.3
+        version: 4.20.3
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+
+  apps/egress:
+    dependencies:
+      '@cc-sandbox/sandbox-egress':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-egress
       '@cc-sandbox/sandbox-task':
         specifier: workspace:*
         version: link:../../packages/sandbox-task
@@ -218,6 +253,34 @@ importers:
         specifier: 5.8.3
         version: 5.8.3
 
+  apps/revoke:
+    dependencies:
+      '@cc-sandbox/broker':
+        specifier: workspace:*
+        version: link:../../packages/broker
+      '@cc-sandbox/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@cc-sandbox/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@cc-sandbox/host-dsh':
+        specifier: workspace:*
+        version: link:../../packages/host-dsh
+      '@cc-sandbox/store':
+        specifier: workspace:*
+        version: link:../../packages/store
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      tsx:
+        specifier: 4.20.3
+        version: 4.20.3
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+
   apps/sandbox-demo:
     dependencies:
       '@cc-sandbox/contracts':
@@ -309,6 +372,15 @@ importers:
       '@cc-sandbox/contracts':
         specifier: workspace:*
         version: link:../contracts
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+
+  packages/sandbox-egress:
     devDependencies:
       '@types/node':
         specifier: 22.15.21

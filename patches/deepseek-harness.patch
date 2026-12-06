@@ -19,6 +19,153 @@ index 1cf112d3..0c6f04b4 100644
    }
  }
  
+diff --git a/packages/fs/fs-sandbox/src/cc-fs-gate.ts b/packages/fs/fs-sandbox/src/cc-fs-gate.ts
+new file mode 100644
+index 00000000..8319618c
+--- /dev/null
++++ b/packages/fs/fs-sandbox/src/cc-fs-gate.ts
+@@ -0,0 +1,33 @@
++import { join } from 'node:path'
++import { pathToFileURL } from 'node:url'
++import { FsError } from '@deepseek-ai/dsh-fs'
++
++type GateModule = {
++  fileAction: (op: string, path: string, cwd?: string) => unknown
++  planeFromEnv: () => { beforeExec: (action: unknown) => Promise<{ kind: string; code?: string }> } | null
++}
++
++async function loadGate(): Promise<GateModule | null> {
++  const root = process.env.CC_SANDBOX_ROOT
++  if (!root || !process.env.CC_STATE) return null
++  return await import(pathToFileURL(join(root, 'packages/host-dsh/src/index.ts')).href) as GateModule
++}
++
++/**
++ * Ask the CC-Sandbox control plane before a model-facing file operation.
++ *
++ * The DSH file sandbox already enforces its own `workspace-write` policy; this
++ * adds the per-Ticket source/taint/lease decision that the policy layer does
++ * not know about. No CC-Sandbox configuration means pass-through.
++ */
++export async function gateFile(op: string, path: string, cwd?: string): Promise<void> {
++  const gate = await loadGate()
++  if (!gate) return
++  const plane = gate.planeFromEnv()
++  if (!plane) return
++  const decision = await plane.beforeExec(gate.fileAction(op, path, cwd))
++  if (decision.kind !== 'allow') {
++    const code = decision.kind === 'deny' ? decision.code ?? 'deny' : 'ask'
++    throw new FsError(`cc-gate ${code}`, 'FS_SANDBOX_DENIED')
++  }
++}
+diff --git a/packages/fs/fs-sandbox/src/index.ts b/packages/fs/fs-sandbox/src/index.ts
+index 164f3534..9d42c3e2 100644
+--- a/packages/fs/fs-sandbox/src/index.ts
++++ b/packages/fs/fs-sandbox/src/index.ts
+@@ -35,6 +35,7 @@ import { writableRoots } from '@deepseek-ai/dsh-sandbox'
+ import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
+ import type {} from '@deepseek-ai/dsh-sandbox-policy'
+ import { isPathUnder } from './containment.ts'
++import { gateFile } from './cc-fs-gate.ts'
+ 
+ /**
+  * Plugin config: the local backend's knobs verbatim (`cwd` resolution default
+@@ -66,6 +67,30 @@ export class SandboxedFileSystem extends LocalFileSystem {
+     return this.defaultMode
+   }
+ 
++  /** Gate a text read through CC-Sandbox before the local read. */
++  override async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
++    await gateFile('read', target.displayPath, this.ctx.sandboxPolicy.resolve().workspaceRoot)
++    return super.readText(target, signal)
++  }
++
++  /** Gate a streamed read through CC-Sandbox before the local stream. */
++  override async streamText(target: FsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>> {
++    await gateFile('read', target.displayPath, this.ctx.sandboxPolicy.resolve().workspaceRoot)
++    return super.streamText(target, signal)
++  }
++
++  /** Gate a byte read (images and attachments) through CC-Sandbox. */
++  override async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
++    await gateFile('read', target.displayPath, this.ctx.sandboxPolicy.resolve().workspaceRoot)
++    return super.readBytes(target, signal, maxBytes)
++  }
++
++  /** Gate a byte-range read through CC-Sandbox. */
++  override async readByteRange(target: FsTarget, range: { offset: number; length: number }, signal?: AbortSignal): Promise<Uint8Array> {
++    await gateFile('read', target.displayPath, this.ctx.sandboxPolicy.resolve().workspaceRoot)
++    return super.readByteRange(target, range, signal)
++  }
++
+   /**
+    * Fence the write by the per-call policy, then delegate to the inherited
+    * atomic write. See {@link checkedTarget}.
+@@ -84,7 +109,9 @@ export class SandboxedFileSystem extends LocalFileSystem {
+     signal?: AbortSignal,
+     sandboxPolicy?: SandboxExecutionPolicy,
+   ): Promise<FsWriteOutcome> {
+-    return super.writeText(await this.checkedTarget(target, sandboxPolicy), content, expected, signal)
++    const checked = await this.checkedTarget(target, sandboxPolicy)
++    await this.gate('write', checked, sandboxPolicy)
++    return super.writeText(checked, content, expected, signal)
+   }
+ 
+   /**
+@@ -105,7 +132,9 @@ export class SandboxedFileSystem extends LocalFileSystem {
+     signal?: AbortSignal,
+     sandboxPolicy?: SandboxExecutionPolicy,
+   ): Promise<FsEditOutcome> {
+-    return super.editText(await this.checkedTarget(target, sandboxPolicy), edit, expected, signal)
++    const checked = await this.checkedTarget(target, sandboxPolicy)
++    await this.gate('edit', checked, sandboxPolicy)
++    return super.editText(checked, edit, expected, signal)
+   }
+ 
+   /**
+@@ -116,7 +145,9 @@ export class SandboxedFileSystem extends LocalFileSystem {
+     target: FsTarget, hunks: Parameters<LocalFileSystem['patchText']>[1], expected?: { version: FsVersion },
+     signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
+   ): Promise<FsEditOutcome> {
+-    return super.patchText(await this.checkedTarget(target, sandboxPolicy), hunks, expected, signal)
++    const checked = await this.checkedTarget(target, sandboxPolicy)
++    await this.gate('edit', checked, sandboxPolicy)
++    return super.patchText(checked, hunks, expected, signal)
+   }
+ 
+   /**
+@@ -126,7 +157,9 @@ export class SandboxedFileSystem extends LocalFileSystem {
+   override async deleteFile(
+     target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
+   ): Promise<FsDeleteOutcome> {
+-    return super.deleteFile(await this.checkedTarget(target, sandboxPolicy), expected, signal)
++    const checked = await this.checkedTarget(target, sandboxPolicy)
++    await this.gate('delete', checked, sandboxPolicy)
++    return super.deleteFile(checked, expected, signal)
+   }
+ 
+   /**
+@@ -139,6 +172,8 @@ export class SandboxedFileSystem extends LocalFileSystem {
+   ): Promise<FsMoveOutcome> {
+     const checkedSource = await this.checkedTarget(source, sandboxPolicy)
+     const checkedDestination = await this.checkedTarget(destination, sandboxPolicy)
++    await this.gate('move', checkedSource, sandboxPolicy)
++    await this.gate('move', checkedDestination, sandboxPolicy)
+     return super.moveFile(checkedSource, checkedDestination, options, signal)
+   }
+ 
+@@ -153,6 +188,11 @@ export class SandboxedFileSystem extends LocalFileSystem {
+    * refusal — the tool layer maps it to the model-facing `[sandbox: …]` marker
+    * and the escalation hint.
+    */
++  private async gate(op: string, target: FsTarget, sandboxPolicy?: SandboxExecutionPolicy): Promise<void> {
++    const root = sandboxPolicy?.workspaceRoot ?? this.ctx.sandboxPolicy.resolve().workspaceRoot
++    await gateFile(op, target.displayPath, root)
++  }
++
+   private async checkedTarget(target: FsTarget, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsTarget> {
+     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
+     const { mode } = policy
 diff --git a/packages/shell/bash-sandbox/src/cc-gate.ts b/packages/shell/bash-sandbox/src/cc-gate.ts
 new file mode 100644
 index 00000000..6e4ac603

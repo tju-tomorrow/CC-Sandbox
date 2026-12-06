@@ -387,6 +387,7 @@
       `<span class="chip"><b>${draft.git ? "git worktree" : "copy tree"}</b></span>`,
       `<span class="chip"><b>${(draft.published || []).length}</b> published</span>`,
       `<span class="chip"><b>${draft.cleanAfter ? "clean" : "dirty"}</b> base</span>`,
+      `<span class="chip"><b>${s.idle?.paused === "paused" ? "pause/unpause" : "-"}</b> idle</span>`,
     ].join("");
     $("draft-body").innerHTML = files.length === 0
       ? `<tr><td colspan="3"><div class="empty">draft is empty — no writes yet</div></td></tr>`

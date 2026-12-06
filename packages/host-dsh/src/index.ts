@@ -1,4 +1,4 @@
-import { approveGap, commit, computeFingerprint, grantRoutineLeases } from "@cc-sandbox/core"
+import { approveGap, commit, computeFingerprint, grantRoutineLeases, revokeLease } from "@cc-sandbox/core"
 import { appendAudit, loadState, saveState } from "@cc-sandbox/store"
 import type { Action, Decision, Source, CredentialKind, RiskAssessment, State } from "@cc-sandbox/contracts"
 
@@ -46,6 +46,21 @@ export class ControlPlane {
     }
     return decision
   }
+
+  /** Revoke one lease immediately; returns whether it existed. */
+  async revoke(leaseId: string): Promise<boolean> {
+    const state = await loadState(this.options.statePath)
+    if (!state.leases.some((lease) => lease.id === leaseId)) return false
+    await saveState(this.options.statePath, revokeLease(state, leaseId))
+    if (this.options.auditPath) {
+      await appendAudit(this.options.auditPath, {
+        at: (this.options.now ?? (() => new Date().toISOString()))(),
+        kind: "revoke",
+        leaseId,
+      })
+    }
+    return true
+  }
 }
 
 export interface ConfineCall {
@@ -66,6 +81,16 @@ export function commandAction(command: string): Action {
     hosts,
     credential,
     causedByUntrusted: process.env.CC_UNTRUSTED === "1",
+  }
+}
+
+/** Build an Action for a model-facing file operation (read/write/edit/delete/move). */
+export function fileAction(op: string, path: string, cwd?: string): Action {
+  const base = commandAction(`file ${op} ${path}`)
+  return {
+    ...base,
+    argv: ["file", op, path],
+    cwd: cwd ?? base.cwd,
   }
 }
 

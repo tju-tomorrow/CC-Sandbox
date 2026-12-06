@@ -20,10 +20,19 @@ export function hostsSubset(asked: readonly string[], allowed: readonly string[]
   return asked.every((host) => allowed.includes(host))
 }
 
+const SHELL_META = new Set(["&&", "||", ";", "|", ">", ">>", "<", "<<", "&"])
+
+function unchained(lease: Lease, action: Action): boolean {
+  const meta = action.argv.find((part) => SHELL_META.has(part) || part.includes("$(") || part.includes("`"))
+  return meta === undefined || lease.argvPrefix.includes(meta)
+}
+
 export function leaseFailure(lease: Lease, action: Action, state: State, now: number): DenyCode | null {
   if (lease.source !== action.source) return "source"
   if (!cwdUnder(action.cwd, lease.cwd)) return "resource"
   if (!hostsSubset(action.hosts, lease.hosts)) return "resource"
+  // A short prefix such as `pwd` must not authorize `pwd && cat /etc/passwd`.
+  if (!unchained(lease, action)) return "op"
   if (lease.credential !== action.credential) return "op"
   if (lease.generation !== state.generation) return "generation"
   if (lease.fingerprint !== undefined && lease.fingerprint !== action.fingerprint) return "fingerprint"
