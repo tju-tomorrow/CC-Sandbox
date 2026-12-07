@@ -69,7 +69,11 @@ export interface ConfineCall {
 }
 
 export function commandAction(command: string): Action {
-  const argv = command.trim().length > 0 ? command.trim().split(/\s+/) : ["true"]
+  const raw = command.trim()
+  // A newline is a shell separator. Keep it as one opaque token so a short
+  // prefix lease such as ["pwd"] cannot authorize the second line.
+  const unsafe = /[\r\n\0]/.test(raw)
+  const argv = raw.length === 0 ? ["true"] : unsafe ? [raw] : raw.split(/\s+/)
   const hosts = (process.env.CC_HOSTS ?? "").split(",").map((host) => host.trim()).filter((host) => host.length > 0)
   const source: Source = process.env.CC_SOURCE === "EXTERNAL" ? "EXTERNAL" : "OWNER"
   const credential: CredentialKind = process.env.CC_CREDENTIAL === "github" ? "github" : "none"

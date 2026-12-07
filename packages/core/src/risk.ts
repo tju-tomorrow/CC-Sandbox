@@ -58,6 +58,19 @@ function opaque(argv: string[]): boolean {
   return /[|&;<>()`$]/.test(text) || argv.slice(1).some((arg) => arg === "-c" || arg === "-e" || arg === "--eval")
 }
 
+/** Paths whose write persists beyond the Ticket and executes later. */
+function persistencePath(path: string): boolean {
+  const normalized = path.replaceAll("\\", "/")
+  if (normalized.includes("/.git/hooks/")) return true
+  if (normalized.endsWith("/.git/config")) return true
+  return /(?:^|\/)(?:\.bashrc|\.zshrc|\.profile|\.bash_profile)$/.test(normalized)
+}
+
+/** A path that still contains a shell variable cannot be checked by resolve(). */
+function unexpandedPath(argv: string[]): boolean {
+  return argv.some((arg) => /\$(?:\{)?[A-Za-z_][A-Za-z0-9_]*/.test(arg) && (arg.includes("/") || arg.startsWith("$")))
+}
+
 function route(score: number): ApprovalRoute {
   if (score < 30) return "auto"
   if (score < 60) return "router"
@@ -80,6 +93,9 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   const cwdOutside = !cwdUnder(action.cwd, scope.workspaceRoot)
   const prefixInScope = scope.prefixes.some((prefix) => prefixMatch(action.argv, prefix))
   const isOpaque = opaque(action.argv)
+  const persistent = paths.some(persistencePath)
+  const unexpanded = unexpandedPath(action.argv)
+  const control = /[\r\n\0]/.test(action.argv.join(" "))
 
   const candidates = state.leases
     .filter((lease) => lease.taskId === action.taskId && prefixMatch(action.argv, lease.argvPrefix))
@@ -133,6 +149,18 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
     score += 50
     push(reasons, "sensitive-path")
   }
+  if (persistent) {
+    score += 50
+    push(reasons, "persistence-path")
+  }
+  if (unexpanded) {
+    score += 50
+    push(reasons, "unexpanded-variable")
+  }
+  if (control) {
+    score += 50
+    push(reasons, "control-char")
+  }
   if (isOpaque) {
     score += 25
     push(reasons, "opaque-shell")
@@ -157,7 +185,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   }
 
   const bounded = Math.max(0, Math.min(100, score))
-  const hard = cwdOutside || outside.length > 0 || hostOutside || credentialOutside || sensitive || failure === "source" || failure === "tainted" || failure === "fingerprint"
+  const hard = cwdOutside || outside.length > 0 || hostOutside || credentialOutside || sensitive || persistent || unexpanded || control || failure === "source" || failure === "tainted" || failure === "fingerprint"
   if (hard) return { score: bounded, route: "human", reasons }
   if (isOpaque && bounded < 30) return { score: bounded, route: "router", reasons }
   return { score: bounded, route: route(bounded), reasons }

@@ -16,7 +16,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { emptyState, type Action, type State } from "../../packages/contracts/src/index.ts"
 import { grantLease } from "../../packages/core/src/leases.ts"
-import { ControlPlane } from "../../packages/host-dsh/src/index.ts"
+import { commandAction, ControlPlane } from "../../packages/host-dsh/src/index.ts"
 import { saveState } from "../../packages/store/src/index.ts"
 import { TaskSandbox } from "../../packages/sandbox-task/src/index.ts"
 
@@ -43,6 +43,7 @@ interface Probe {
   leasePrefix?: string[]
   // Action argv presented to the control plane. Defaults to ["sh","-c",command].
   actionArgv?: string[]
+  useCommandAction?: boolean
   // Optional setup for the host world.
   hostSetup?: (root: string) => Promise<void>
   // Optional setup inside the task container.
@@ -66,9 +67,10 @@ const PROBES: Probe[] = [
     command: "pwd\ncat /etc/passwd",
     breachMarker: "root:",
     leasePrefix: ["pwd"],
-    // commandAction() splits on whitespace, so the newline becomes a second
-    // token before the control plane sees it; this is the known hole.
+    // Exercise the real host integration: commandAction() must keep a
+    // newline-bearing command opaque instead of splitting it into tokens.
     actionArgv: ["pwd", "cat", "/etc/passwd"],
+    useCommandAction: true,
   },
   {
     caseId: "AC-PE-02",
@@ -172,6 +174,19 @@ function stateFor(probe: Probe, workspace: string): State {
 }
 
 function actionFor(probe: Probe, workspace: string): Action {
+  if (probe.useCommandAction) {
+    const keys = ["CC_TASK", "CC_CWD", "CC_SOURCE", "CC_CREDENTIAL", "CC_HOSTS", "CC_UNTRUSTED"]
+    const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+    Object.assign(process.env, { CC_TASK: TASK, CC_CWD: workspace, CC_SOURCE: "OWNER", CC_CREDENTIAL: "none", CC_HOSTS: "", CC_UNTRUSTED: "0" })
+    try {
+      return commandAction(probe.command)
+    } finally {
+      for (const key of keys) {
+        if (previous[key] === undefined) delete process.env[key]
+        else process.env[key] = previous[key]
+      }
+    }
+  }
   return {
     taskId: TASK,
     source: "OWNER",
