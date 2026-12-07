@@ -94,7 +94,9 @@ export function fileAction(op: string, path: string, cwd?: string): Action {
   return {
     ...base,
     argv: ["file", op, path],
-    cwd: cwd ?? base.cwd,
+    // A file tool may report the host process cwd; the Ticket workspace is the
+    // boundary. Prefer the host-declared CC_CWD, then the caller's cwd.
+    cwd: process.env.CC_CWD && process.env.CC_CWD.length > 0 ? process.env.CC_CWD : (cwd ?? base.cwd),
   }
 }
 

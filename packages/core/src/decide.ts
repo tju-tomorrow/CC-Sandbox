@@ -44,8 +44,15 @@ export function decide(state: State, action: Action, nowIso: string): { decision
   const viable = longest.filter((lease) => leaseFailure(lease, action, nextState, now) === null)
   if (viable.length === 0) {
     const lease = longest[0]!
+    const failure = leaseFailure(lease, action, nextState, now)!
+    // A file action from a new source may only find an old lease from another
+    // source. That is not reuse of the old grant; ask for a fresh one instead
+    // of denying the task outright.
+    if (failure === "source" && action.argv[0] === "file") {
+      return { decision: { kind: "ask", gap: gap(action), risk: assessGap(action, nextState, nowIso) }, nextState }
+    }
     return {
-      decision: { kind: "deny", code: leaseFailure(lease, action, nextState, now)!, leaseId: lease.id },
+      decision: { kind: "deny", code: failure, leaseId: lease.id },
       nextState,
     }
   }

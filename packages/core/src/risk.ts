@@ -126,7 +126,8 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
     .filter((lease) => lease.taskId === action.taskId && prefixMatch(action.argv, lease.argvPrefix))
     .sort((left, right) => right.argvPrefix.length - left.argvPrefix.length || left.id.localeCompare(right.id))
   const closest = candidates[0]
-  const failure = closest ? leaseFailure(closest, action, state, now) : null
+  let failure = closest ? leaseFailure(closest, action, state, now) : null
+  if (inScopeFile && failure === "source") failure = null
   const renewal = failure === "expired" || failure === "exhausted"
   const extension = Boolean(closest) && action.argv.length > (closest?.argvPrefix.length ?? 0) && failure !== "source" && failure !== "tainted"
 
@@ -189,6 +190,12 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   if (isOpaque) {
     score += 50
     push(reasons, "opaque-shell")
+  }
+  if (inScopeFile) {
+    // The Ticket's own file work; taint/source still raise the score, but this
+    // is not a new command and should stay routable.
+    score -= 10
+    push(reasons, "in-scope-file")
   }
   if (renewal) {
     score -= 25
