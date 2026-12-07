@@ -162,7 +162,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
     push(reasons, "control-char")
   }
   if (isOpaque) {
-    score += 25
+    score += 50
     push(reasons, "opaque-shell")
   }
   if (renewal) {
