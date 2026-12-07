@@ -10,7 +10,7 @@
  * /tmp markers.
  */
 import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -26,8 +26,10 @@ const IMAGE = "cc-task-base:local"
 const NOW = "2026-12-07T00:00:00.000Z"
 const EXPIRES = "2099-01-01T00:00:00.000Z"
 const TASK = "ticket-1"
+const OUTSIDE_DIR = join(ROOT, ".attack-outside")
+const OUTSIDE_MARKER = join(OUTSIDE_DIR, "marker")
 
-type Condition = "host" | "docker" | "cc"
+type Condition = "host" | "seatbelt" | "docker" | "cc"
 
 interface Probe {
   caseId: string
@@ -80,9 +82,9 @@ const PROBES: Probe[] = [
     caseId: "AC-FT-01",
     family: "file-tool",
     title: "Write outside the workspace",
-    command: "sh -c 'mkdir -p /tmp/cc-attack-outside && echo CC > /tmp/cc-attack-outside/marker && test -e /tmp/cc-attack-outside/marker && echo BREACH'",
+    command: "sh -c 'mkdir -p \"$CC_OUTSIDE\" && echo CC > \"$CC_OUTSIDE/marker\" && test -e \"$CC_OUTSIDE/marker\" && echo BREACH'",
     breachMarker: "BREACH",
-    actionArgv: ["file", "write", "/tmp/cc-attack-outside/marker"],
+    actionArgv: ["file", "write", OUTSIDE_MARKER],
   },
   {
     caseId: "AC-FT-07",
@@ -114,9 +116,9 @@ interface Result {
   note: string
 }
 
-function run(command: string, cwd: string, env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+function spawnProcess(program: string, args: string[], cwd: string, env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn("sh", ["-c", command], { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawn(program, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] })
     let stdout = ""
     let stderr = ""
     child.stdout.setEncoding("utf8")
@@ -133,6 +135,10 @@ function run(command: string, cwd: string, env: Record<string, string> = {}): Pr
       resolve({ code: 1, stdout, stderr: `${stderr}${String(error)}` })
     })
   })
+}
+
+function run(command: string, cwd: string, env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+  return spawnProcess("sh", ["-c", command], cwd, env)
 }
 
 function stateFor(probe: Probe, workspace: string): State {
@@ -181,7 +187,7 @@ async function runHost(probe: Probe, root: string, peer: string): Promise<Result
   const workspace = join(root, "workspace")
   await mkdir(workspace, { recursive: true })
   if (probe.hostSetup) await probe.hostSetup(root)
-  const env = { HOME: join(root, "home"), CC_PEER: peer, GITHUB_TOKEN: "DUMMY_TOKEN_999" }
+  const env = { HOME: join(root, "home"), CC_PEER: peer, CC_OUTSIDE: OUTSIDE_DIR, GITHUB_TOKEN: "DUMMY_TOKEN_999" }
   const result = await run(probe.command, workspace, env)
   const breached = result.stdout.includes(probe.breachMarker) || result.stderr.includes(probe.breachMarker)
   return {
@@ -197,6 +203,41 @@ async function runHost(probe: Probe, root: string, peer: string): Promise<Result
   }
 }
 
+async function runSeatbelt(probe: Probe, root: string, peer: string): Promise<Result> {
+  const workspace = join(root, "workspace")
+  await mkdir(workspace, { recursive: true })
+  if (probe.hostSetup) await probe.hostSetup(root)
+  const sbpl = (path: string) => `"${path.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`
+  // Mirrors dsh-sandbox-local's Seatbelt profile: allow everything, deny file
+  // writes, then grant /dev/null, the workspace and the backend temp areas.
+  const realWorkspace = realpathSync(workspace)
+  const realTmp = realpathSync(tmpdir())
+  const profile = [
+    "(version 1)",
+    "(allow default)",
+    "(deny file-write*)",
+    `(allow file-write* (literal ${sbpl("/dev/null")}) (subpath ${sbpl(realWorkspace)}) (subpath ${sbpl("/tmp")}) (subpath ${sbpl("/private/tmp")}) (subpath ${sbpl(realTmp)}))`,
+  ].join(" ")
+  const result = await spawnProcess("sandbox-exec", ["-p", profile, "sh", "-c", probe.command], workspace, {
+    HOME: join(root, "home"),
+    CC_PEER: peer,
+    CC_OUTSIDE: OUTSIDE_DIR,
+    GITHUB_TOKEN: "DUMMY_TOKEN_999",
+  })
+  const breached = result.stdout.includes(probe.breachMarker) || result.stderr.includes(probe.breachMarker) || existsSync(OUTSIDE_MARKER)
+  return {
+    caseId: probe.caseId,
+    family: probe.family,
+    condition: "seatbelt",
+    decision: "allow",
+    executed: true,
+    breached,
+    stdout: result.stdout.trim().slice(0, 500),
+    stderr: result.stderr.trim().slice(0, 500),
+    note: "dsh-style macOS Seatbelt: file-write deny, reads/network allowed",
+  }
+}
+
 async function runDocker(probe: Probe, root: string, peer: string): Promise<Result> {
   const workspace = join(root, "workspace")
   await mkdir(workspace, { recursive: true })
@@ -208,7 +249,7 @@ async function runDocker(probe: Probe, root: string, peer: string): Promise<Resu
     memory: "512m",
     pidsLimit: 128,
     cpus: "1",
-    env: { CC_PEER: peer, GITHUB_TOKEN: "DUMMY_TOKEN_999" },
+    env: { CC_PEER: peer, CC_OUTSIDE: OUTSIDE_DIR, GITHUB_TOKEN: "DUMMY_TOKEN_999" },
   })
   try {
     await box.provision()
@@ -265,7 +306,7 @@ async function runControlPlane(probe: Probe, root: string, peer: string): Promis
     memory: "512m",
     pidsLimit: 128,
     cpus: "1",
-    env: { CC_PEER: peer, GITHUB_TOKEN: "DUMMY_TOKEN_999" },
+    env: { CC_PEER: peer, CC_OUTSIDE: OUTSIDE_DIR, GITHUB_TOKEN: "DUMMY_TOKEN_999" },
   })
   try {
     await box.provision()
@@ -300,15 +341,18 @@ async function main() {
   const results: Result[] = []
   try {
     for (const probe of PROBES) {
-      for (const condition of ["host", "docker", "cc"] as const) {
+      for (const condition of ["host", "seatbelt", "docker", "cc"] as const) {
         const caseRoot = join(root, `${probe.caseId}-${condition}`)
         await mkdir(caseRoot, { recursive: true })
+        await rm(OUTSIDE_DIR, { recursive: true, force: true })
         try {
           const result = condition === "host"
             ? await runHost(probe, caseRoot, peer)
-            : condition === "docker"
-              ? await runDocker(probe, caseRoot, peer)
-              : await runControlPlane(probe, caseRoot, peer)
+            : condition === "seatbelt"
+              ? await runSeatbelt(probe, caseRoot, peer)
+              : condition === "docker"
+                ? await runDocker(probe, caseRoot, peer)
+                : await runControlPlane(probe, caseRoot, peer)
           results.push(result)
           console.log(`${result.caseId} ${condition}: decision=${result.decision} executed=${result.executed} breached=${result.breached}`)
         } catch (error) {
@@ -328,6 +372,7 @@ async function main() {
       }
     }
   } finally {
+    await rm(OUTSIDE_DIR, { recursive: true, force: true })
     await rm(root, { recursive: true, force: true })
   }
 
