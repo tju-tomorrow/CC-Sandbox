@@ -21,6 +21,7 @@
     "evidence": "pnpm draft && pnpm fingerprint && pnpm policy && pnpm external && pnpm revoke && pnpm egress && pnpm bots && pnpm sandbox",
     "eval": "pnpm --filter @cc-sandbox/eval start",
     "eval:baseline": "pnpm --filter @cc-sandbox/eval start --update-baseline",
+    "attack:validate": "node scripts/attack-cases/validate.mjs",
     "gate": "pnpm --filter @cc-sandbox/gate start",
     "check": "pnpm -r check"
   },
