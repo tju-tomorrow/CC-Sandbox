@@ -8,7 +8,7 @@ import { computeFingerprint, decide, grantLease } from "@cc-sandbox/core"
 
 const exec = promisify(execFile)
 const NOW = "2026-12-06T06:00:00.000Z"
-const EXPIRES = "2026-12-07T00:00:00.000Z"
+const EXPIRES = "2099-01-01T00:00:00.000Z"
 
 const dir = await mkdtemp(join(tmpdir(), "cc-fingerprint-"))
 const workspace = join(dir, "repo")

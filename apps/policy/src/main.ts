@@ -4,7 +4,7 @@ import { emptyState, type Action, type CredentialKind, type Decision, type State
 import { commit, grantLease } from "@cc-sandbox/core"
 
 const NOW = "2026-12-06T06:00:00.000Z"
-const EXPIRES = "2026-12-07T00:00:00.000Z"
+const EXPIRES = "2099-01-01T00:00:00.000Z"
 const ROOT = "/repo"
 
 interface LeaseSpec {

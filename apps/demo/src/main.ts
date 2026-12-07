@@ -12,7 +12,7 @@ import { loadState, saveState } from "@cc-sandbox/store"
 
 const root = fileURLToPath(new URL("../../..", import.meta.url))
 const NOW = "2026-12-06T06:00:00.000Z"
-const EXPIRES = "2026-12-07T00:00:00.000Z"
+const EXPIRES = "2099-01-01T00:00:00.000Z"
 const lines: string[] = []
 
 function say(line: string) {

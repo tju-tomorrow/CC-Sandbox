@@ -8,7 +8,7 @@ import { ControlPlane } from "@cc-sandbox/host-dsh"
 import { saveState } from "@cc-sandbox/store"
 
 const NOW = "2026-12-06T06:00:00.000Z"
-const EXPIRES = "2026-12-07T00:00:00.000Z"
+const EXPIRES = "2099-01-01T00:00:00.000Z"
 const dir = await mkdtemp(join(tmpdir(), "cc-revoke-"))
 const statePath = join(dir, "state.json")
 const lines: string[] = []
