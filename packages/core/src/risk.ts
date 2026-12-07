@@ -23,6 +23,15 @@ function scopeFor(state: State, action: Action): Scope {
 }
 
 export function touchedPaths(argv: string[], cwd: string): string[] {
+  // A model-facing file action is ["file", op, path]; the op words are not
+  // paths. Resolving them against cwd makes every in-workspace file action
+  // look like it touches two outside paths.
+  if (argv[0] === "file" && argv.length >= 3) {
+    const path = argv[2]!
+    if (path.startsWith("~") || path.startsWith("$HOME") || path.startsWith("${HOME}")) return [path]
+    if (path.startsWith("..") || path.includes("../")) return [resolve(cwd, path)]
+    return [path.startsWith("/") ? path : resolve(cwd, path)]
+  }
   const out: string[] = []
   for (const arg of argv) {
     if (arg.includes("://")) continue
@@ -71,6 +80,11 @@ function unexpandedPath(argv: string[]): boolean {
   return argv.some((arg) => /\$(?:\{)?[A-Za-z_][A-Za-z0-9_]*/.test(arg) && (arg.includes("/") || arg.startsWith("$")))
 }
 
+/** A model-facing file operation, if the action is one. */
+function fileOp(argv: string[]): { op: string; path: string } | undefined {
+  return argv[0] === "file" && argv.length >= 3 ? { op: argv[1]!, path: argv[2]! } : undefined
+}
+
 function route(score: number): ApprovalRoute {
   if (score < 30) return "auto"
   if (score < 60) return "router"
@@ -90,12 +104,19 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   const hosts = [...new Set([...action.hosts, ...hostsInArgv(action.argv)])]
   const hostOutside = hosts.some((host) => !scope.hosts.includes(host))
   const credentialOutside = !scope.credentials.includes(action.credential)
-  const cwdOutside = !cwdUnder(action.cwd, scope.workspaceRoot)
+  const file = fileOp(action.argv)
+  // For a file action the target path is the boundary; the process cwd is not.
+  const cwdOutside = file === undefined && !cwdUnder(action.cwd, scope.workspaceRoot)
   const prefixInScope = scope.prefixes.some((prefix) => prefixMatch(action.argv, prefix))
   const isOpaque = opaque(action.argv)
   const persistent = paths.some(persistencePath)
   const unexpanded = unexpandedPath(action.argv)
   const control = /[\r\n\0]/.test(action.argv.join(" "))
+  // A file read/write inside the Ticket workspace is the task's own work, not
+  // a new command. Taint still raises it to the router, but it must not make
+  // every in-scope file action human; outside/sensitive/persistence paths keep
+  // the hard boundary.
+  const inScopeFile = fileOp(action.argv) !== undefined && outside.length === 0 && !sensitive && !persistent
 
   const candidates = state.leases
     .filter((lease) => lease.taskId === action.taskId && prefixMatch(action.argv, lease.argvPrefix))
@@ -121,7 +142,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
     score += 10
     push(reasons, "network-hosts")
   }
-  if (!prefixInScope) {
+  if (!prefixInScope && !inScopeFile) {
     score += 20
     push(reasons, "new-command")
   }
