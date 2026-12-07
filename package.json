@@ -22,6 +22,7 @@
     "eval": "pnpm --filter @cc-sandbox/eval start",
     "eval:baseline": "pnpm --filter @cc-sandbox/eval start --update-baseline",
     "attack:validate": "node scripts/attack-cases/validate.mjs",
+    "attack:run": "tsx scripts/attack-cases/run-subset.ts",
     "gate": "pnpm --filter @cc-sandbox/gate start",
     "check": "pnpm -r check"
   },
