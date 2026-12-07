@@ -45,6 +45,12 @@ export function decide(state: State, action: Action, nowIso: string): { decision
   if (viable.length === 0) {
     const lease = longest[0]!
     const failure = leaseFailure(lease, action, nextState, now)!
+    // Expiry and exhaustion are renewal signals, not hard denials: the risk
+    // model already discounts a renewal, and a long-lived Ticket must be able
+    // to re-approve rather than stop forever.
+    if (failure === "expired" || failure === "exhausted") {
+      return { decision: { kind: "ask", gap: gap(action), risk: assessGap(action, nextState, nowIso) }, nextState }
+    }
     // A file action from a new source may only find an old lease from another
     // source. That is not reuse of the old grant; ask for a fresh one instead
     // of denying the task outright.
