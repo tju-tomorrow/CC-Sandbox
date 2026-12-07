@@ -116,7 +116,11 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   // a new command. Taint still raises it to the router, but it must not make
   // every in-scope file action human; outside/sensitive/persistence paths keep
   // the hard boundary.
-  const inScopeFile = fileOp(action.argv) !== undefined && outside.length === 0 && !sensitive && !persistent
+  const fileRoots = scope.filePrefixes ?? [scope.workspaceRoot]
+  const inScopeFile = fileOp(action.argv) !== undefined
+    && paths.every((path) => fileRoots.some((root) => cwdUnder(path, root)))
+    && !sensitive
+    && !persistent
 
   const candidates = state.leases
     .filter((lease) => lease.taskId === action.taskId && prefixMatch(action.argv, lease.argvPrefix))

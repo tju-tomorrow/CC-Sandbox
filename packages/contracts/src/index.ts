@@ -60,6 +60,8 @@ export const scopeSchema = z.object({
   prefixes: z.array(z.array(z.string().min(1)).min(1)),
   /** Read-only, no-network prefixes the host explicitly marks routine. */
   routinePrefixes: z.array(z.array(z.string().min(1)).min(1)).optional(),
+  /** Path roots the Ticket explicitly grants to file read/write; defaults to workspaceRoot. */
+  filePrefixes: z.array(z.string().min(1)).optional(),
   readPaths: z.array(z.string().min(1)),
   sensitivePaths: z.array(z.string().min(1)),
 }).strict()
