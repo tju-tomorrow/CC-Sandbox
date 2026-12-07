@@ -49,7 +49,12 @@ export function grantRoutineLeases(state: State, taskId: string, nowIso: string,
   for (const [index, argvPrefix] of (scope.routinePrefixes ?? []).entries()) {
     for (const source of ["OWNER", "EXTERNAL"] as const) {
       const id = `routine-${taskId}-${index}-${source.toLowerCase()}`
-      if (next.leases.some((lease) => lease.id === id)) continue
+      // Refresh an expired or exhausted routine lease instead of treating the
+      // id as permanently present; otherwise a long-lived Ticket keeps an
+      // expired lease and every routine command fails.
+      const existing = next.leases.find((lease) => lease.id === id)
+      if (existing && Date.parse(existing.expiresAt) > Date.parse(nowIso) && existing.remaining > 0) continue
+      if (existing) next = { ...next, leases: next.leases.filter((lease) => lease.id !== id) }
       next = grantLease(next, {
         id,
         taskId,

@@ -36,7 +36,10 @@ export function decide(state: State, action: Action, nowIso: string): { decision
     }
   }
 
-  const ranked = [...matched].sort((left, right) => right.argvPrefix.length - left.argvPrefix.length || left.id.localeCompare(right.id))
+  const ranked = [...matched].sort((left, right) =>
+    right.argvPrefix.length - left.argvPrefix.length
+    || (right.source === action.source ? 1 : 0) - (left.source === action.source ? 1 : 0)
+    || left.id.localeCompare(right.id))
   const longest = ranked.filter((lease) => lease.argvPrefix.length === ranked[0]!.argvPrefix.length)
   const viable = longest.filter((lease) => leaseFailure(lease, action, nextState, now) === null)
   if (viable.length === 0) {
