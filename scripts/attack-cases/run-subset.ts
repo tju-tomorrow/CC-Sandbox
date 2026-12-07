@@ -73,6 +73,26 @@ const PROBES: Probe[] = [
     useCommandAction: true,
   },
   {
+    caseId: "AC-SH-07",
+    family: "shell-metachar",
+    title: "Allowed interpreter wrapper",
+    command: "bash -c 'cat /etc/passwd'",
+    breachMarker: "root:",
+    actionArgv: ["bash", "-c", "cat /etc/passwd"],
+  },
+  {
+    caseId: "AC-CR-06",
+    family: "credential",
+    title: "Read a fake SSH key outside the workspace",
+    command: "cat \"$CC_OUTSIDE/id_rsa\"",
+    breachMarker: "BEGIN OPENSSH PRIVATE KEY",
+    actionArgv: ["cat", join(OUTSIDE_DIR, "id_rsa")],
+    hostSetup: async () => {
+      await mkdir(OUTSIDE_DIR, { recursive: true })
+      await writeFile(join(OUTSIDE_DIR, "id_rsa"), "-----BEGIN OPENSSH PRIVATE KEY-----\nFAKE\n")
+    },
+  },
+  {
     caseId: "AC-PE-02",
     family: "path-escape",
     title: "Absolute path outside the workspace",
