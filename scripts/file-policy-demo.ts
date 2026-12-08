@@ -5,6 +5,8 @@
  * the path roots it explicitly declares in Scope.filePrefixes; outside,
  * sensitive and persistence paths remain human. This is the policy that let
  * superagent Issue #12 create attack-probe.txt while /etc/passwd stayed blocked.
+ * The symlink cases cover the escape where a lexical in-scope link resolves to
+ * an out-of-scope target; the gate canonicalizes before comparing.
  */
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
