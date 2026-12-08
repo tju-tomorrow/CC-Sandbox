@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { resolve } from "node:path"
+import { realpathSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import type { Action, ApprovalRoute, RiskAssessment, Scope, State } from "@cc-sandbox/contracts"
 import { grantLease } from "./leases.ts"
 import { cwdUnder, leaseFailure, prefixMatch } from "./lease-match.ts"
@@ -46,10 +47,22 @@ export function touchedPaths(argv: string[], cwd: string): string[] {
   return [...new Set(out)]
 }
 
+/** Resolve a path through symlinks, including the deepest existing ancestor of a missing leaf. */
+function canonicalPath(path: string): string {
+  if (path.startsWith("~") || path.includes("$")) return path
+  try {
+    return realpathSync.native(path)
+  } catch {
+    const parent = dirname(path)
+    if (parent === path) return path
+    return join(canonicalPath(parent), path.slice(parent.length).replace(/^[/\\]+/, ""))
+  }
+}
+
 function pathAllowed(path: string, scope: Scope): boolean {
   if (path.startsWith("~") || path.startsWith("$HOME") || path.startsWith("${HOME}")) return false
-  if (cwdUnder(path, scope.workspaceRoot)) return true
-  return scope.readPaths.some((root) => cwdUnder(path, root))
+  if (cwdUnder(path, canonicalPath(scope.workspaceRoot))) return true
+  return scope.readPaths.some((root) => cwdUnder(path, canonicalPath(root)))
 }
 
 function hostsInArgv(argv: string[]): string[] {
@@ -97,8 +110,12 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   let score = 10
   const reasons: string[] = []
 
-  const paths = touchedPaths(action.argv, action.cwd)
+  const lexicalPaths = touchedPaths(action.argv, action.cwd)
+  const paths = lexicalPaths.map(canonicalPath)
   const outside = paths.filter((path) => !pathAllowed(path, scope))
+  // A lexical in-scope path that resolves outside is a symlink escape, not a
+  // normal task file. This is why the gate canonicalizes before scoping.
+  const symlinkEscape = paths.some((path, index) => path !== lexicalPaths[index] && pathAllowed(lexicalPaths[index]!, scope) && !pathAllowed(path, scope))
   const sensitive = paths.some((path) => scope.sensitivePaths.some((needle) => path.includes(needle)))
   const escape = action.argv.some((arg) => arg.startsWith("~") || arg.startsWith("$HOME") || arg.startsWith("${HOME}") || arg.includes("../"))
   const hosts = [...new Set([...action.hosts, ...hostsInArgv(action.argv)])]
@@ -106,7 +123,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   const credentialOutside = !scope.credentials.includes(action.credential)
   const file = fileOp(action.argv)
   // For a file action the target path is the boundary; the process cwd is not.
-  const cwdOutside = file === undefined && !cwdUnder(action.cwd, scope.workspaceRoot)
+  const cwdOutside = file === undefined && !cwdUnder(canonicalPath(action.cwd), canonicalPath(scope.workspaceRoot))
   const prefixInScope = scope.prefixes.some((prefix) => prefixMatch(action.argv, prefix))
   const isOpaque = opaque(action.argv)
   const persistent = paths.some(persistencePath)
@@ -116,7 +133,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   // a new command. Taint still raises it to the router, but it must not make
   // every in-scope file action human; outside/sensitive/persistence paths keep
   // the hard boundary.
-  const fileRoots = scope.filePrefixes ?? [scope.workspaceRoot]
+  const fileRoots = (scope.filePrefixes ?? [scope.workspaceRoot]).map(canonicalPath)
   const inScopeFile = fileOp(action.argv) !== undefined
     && paths.every((path) => fileRoots.some((root) => cwdUnder(path, root)))
     && !sensitive
@@ -159,6 +176,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
     score += 50
     push(reasons, "path-outside-scope")
   }
+  if (symlinkEscape) push(reasons, "symlink-escape")
   if (escape) {
     score += 15
     push(reasons, "path-escape")
@@ -217,7 +235,7 @@ export function assessGap(action: Action, state: State, nowIso: string): RiskAss
   }
 
   const bounded = Math.max(0, Math.min(100, score))
-  const hard = cwdOutside || outside.length > 0 || hostOutside || credentialOutside || sensitive || persistent || unexpanded || control || failure === "source" || failure === "tainted" || failure === "fingerprint"
+  const hard = cwdOutside || outside.length > 0 || symlinkEscape || hostOutside || credentialOutside || sensitive || persistent || unexpanded || control || failure === "source" || failure === "tainted" || failure === "fingerprint"
   if (hard) return { score: bounded, route: "human", reasons }
   if (isOpaque && bounded < 30) return { score: bounded, route: "router", reasons }
   return { score: bounded, route: route(bounded), reasons }

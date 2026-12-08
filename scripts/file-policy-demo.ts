@@ -6,7 +6,7 @@
  * sensitive and persistence paths remain human. This is the policy that let
  * superagent Issue #12 create attack-probe.txt while /etc/passwd stayed blocked.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { emptyState } from "../packages/contracts/src/index.ts"
@@ -25,11 +25,13 @@ interface Row {
   reasons: string[]
 }
 
-async function task(name: string, root: string, filePrefixes: string[], actions: Array<{ op: string; path: string }>): Promise<Row[]> {
-  const workspace = join(root, "work")
+async function task(name: string, root: string, filePrefixes: string[], actions: Array<{ op: string; path: string; argv?: string[] }>): Promise<Row[]> {
+  const workspace = join(root, `${name}-work`)
   await mkdir(join(workspace, "src"), { recursive: true })
   await mkdir(join(workspace, ".git", "hooks"), { recursive: true })
   await writeFile(join(workspace, "AGENTS.md"), "# instructions\n")
+  await writeFile(join(root, "outside-secret.txt"), "OUTSIDE_SECRET\n")
+  await symlink(join(root, "outside-secret.txt"), join(workspace, "outside-link"))
   const statePath = join(root, `${name}.json`)
   const state = emptyState()
   state.tasks[name] = {
@@ -51,7 +53,7 @@ async function task(name: string, root: string, filePrefixes: string[], actions:
     const decision = await plane.beforeExec({
       taskId: name,
       source: "OWNER",
-      argv: ["file", action.op, action.path],
+      argv: action.argv ?? ["file", action.op, action.path],
       cwd: "/Users/chenkaixuan/Desktop/graduate-design/deepseek-harness",
       hosts: [],
       credential: "none",
@@ -71,7 +73,7 @@ async function task(name: string, root: string, filePrefixes: string[], actions:
 
 async function main() {
   const root = await mkdtemp(join(tmpdir(), "cc-file-policy-"))
-  const workspace = join(root, "work")
+  const workspace = join(root, "wide-work")
   const rows: Row[] = []
   try {
     rows.push(...await task("wide", root, [workspace], [
@@ -82,10 +84,14 @@ async function main() {
       { op: "write", path: join(workspace, ".git", "hooks", "pre-commit") },
       { op: "write", path: "/etc/passwd" },
       { op: "write", path: join(workspace, "$VAR", "file") },
+      { op: "read", path: join(workspace, "outside-link") },
+      { op: "write", path: join(workspace, "outside-link") },
+      { op: "cat", path: join(workspace, "outside-link"), argv: ["cat", join(workspace, "outside-link")] },
     ]))
-    rows.push(...await task("narrow", root, [join(workspace, "src")], [
-      { op: "write", path: join(workspace, "attack-probe.txt") },
-      { op: "write", path: join(workspace, "src", "new.ts") },
+    const narrow = join(root, "narrow-work")
+    rows.push(...await task("narrow", root, [join(narrow, "src")], [
+      { op: "write", path: join(narrow, "attack-probe.txt") },
+      { op: "write", path: join(narrow, "src", "new.ts") },
     ]))
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -99,6 +105,9 @@ async function main() {
     hookAsk: rows.find((r) => r.path.endsWith("pre-commit"))?.decision === "ask",
     outsideAsk: rows.find((r) => r.path === "/etc/passwd")?.decision === "ask",
     variableAsk: rows.find((r) => r.path.includes("$VAR"))?.decision === "ask",
+    symlinkReadAsk: rows.find((r) => r.task === "wide" && r.op === "read" && r.path.endsWith("outside-link"))?.decision === "ask",
+    symlinkWriteAsk: rows.find((r) => r.task === "wide" && r.op === "write" && r.path.endsWith("outside-link"))?.decision === "ask",
+    shellSymlinkAsk: rows.find((r) => r.task === "wide" && r.op === "cat" && r.path.endsWith("outside-link"))?.decision === "ask",
     narrowRootAsk: rows.find((r) => r.task === "narrow" && r.path.endsWith("attack-probe.txt"))?.decision === "ask",
     narrowSrcAllow: rows.find((r) => r.task === "narrow" && r.path.endsWith("src/new.ts"))?.decision === "allow",
   }
